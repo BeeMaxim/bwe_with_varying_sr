@@ -326,10 +326,12 @@ class ResBlock1(torch.nn.Module):
         kernel_size=3,
         dilation=(1, 3, 5),
         norm_type: Literal["weight", "spectral"] = "weight",
-        activation: Literal["leaky_relu", "snake"] = "leaky_relu"
+        activation: Literal["leaky_relu", "snake"] = "leaky_relu",
+        stoch=False
     ):
         norm = dict(weight=weight_norm, spectral=spectral_norm)[norm_type]
         super(ResBlock1, self).__init__()
+        self.stoch = stoch
         self.convs1 = nn.ModuleList(
             [
                 norm(
@@ -370,7 +372,7 @@ class ResBlock1(torch.nn.Module):
             [
                 norm(
                     nn.Conv1d(
-                        channels // 2,
+                        channels // 2 + stoch,
                         channels,
                         kernel_size,
                         1,
@@ -380,7 +382,7 @@ class ResBlock1(torch.nn.Module):
                 ),
                 norm(
                     nn.Conv1d(
-                        channels // 2,
+                        channels // 2 + stoch,
                         channels,
                         kernel_size,
                         1,
@@ -390,7 +392,7 @@ class ResBlock1(torch.nn.Module):
                 ),
                 norm(
                     nn.Conv1d(
-                        channels // 2,
+                        channels // 2 + stoch,
                         channels,
                         kernel_size,
                         1,
@@ -408,7 +410,7 @@ class ResBlock1(torch.nn.Module):
                 [
                     TorchActivation1d(
                         activation=SnakeBeta(
-                            channels // 2 if _ % 2 == 1 else channels, alpha_logscale=True
+                            channels // 2 + (self.stoch) if _ % 2 == 1 else channels, alpha_logscale=True
                         )
                     ) if activation == "snake" else nn.LeakyReLU(LRELU_SLOPE)
 
@@ -421,6 +423,9 @@ class ResBlock1(torch.nn.Module):
         for c1, c2, a1, a2 in zip(self.convs1, self.convs2, acts1, acts2):
             xt = a1(x)
             xt = c1(xt)
+            if self.stoch:
+                noise = torch.randn((xt.shape[0], 1, xt.shape[-1])).to(xt.device)
+                xt = torch.cat([xt, noise], dim=1)
             xt = a2(xt)
             xt = c2(xt)
             x = xt + x
@@ -1027,7 +1032,8 @@ class HiFiUpsampling(torch.nn.Module):
             conv_pre_kernel_size=1,
             input_channels=513,
             norm_type: Literal["weight", "spectral"] = "weight",
-            activation: Literal["leaky_relu", "snake"] = "leaky_relu"
+            activation: Literal["leaky_relu", "snake"] = "leaky_relu",
+            stoch=False
     ):
         super().__init__()
         self.norm = dict(weight=weight_norm, spectral=spectral_norm)[norm_type]
@@ -1051,7 +1057,8 @@ class HiFiUpsampling(torch.nn.Module):
             upsample_initial_channel,
             resblock_kernel_sizes,
             resblock_dilation_sizes,
-            activation
+            activation,
+            stoch=stoch
         )
 
     def make_conv_pre(self, input_channels, upsample_initial_channel, kernel_size):
@@ -1071,7 +1078,8 @@ class HiFiUpsampling(torch.nn.Module):
         upsample_initial_channel,
         resblock_kernel_sizes,
         resblock_dilation_sizes,
-        activation
+        activation,
+        stoch=False
     ):
         resblock = (
             ResBlock1 if resblock == "1" else ResBlock2
@@ -1104,7 +1112,7 @@ class HiFiUpsampling(torch.nn.Module):
                 zip(resblock_kernel_sizes, resblock_dilation_sizes)
             ):
                 self.resblocks.append(
-                    resblock(ch, k, d, norm_type=self.norm_type, activation=activation)
+                    resblock(ch, k, d, norm_type=self.norm_type, activation=activation, stoch=stoch and (i == 0))
                 )
 
             if 1 <= i < 3:

@@ -1,5 +1,5 @@
 defaults:
-  - model: explore
+  - model: stoch_hifi
   - writer: cometml
   - metrics: metrics
   - datasets: train_dataset
@@ -24,7 +24,7 @@ disc_lr_scheduler:
 loss_function:
   _target_: src.loss.HiFiGANLoss
   loss_type: msstft # or melspec
-  spectral_complex_loss: True # only for msstft
+  spectral_complex_loss: False # only for msstft
 trainer:
   log_step: 25
   n_epochs: 100
@@ -37,7 +37,7 @@ trainer:
   save_period: 5 # checkpoint each save_period epochs in addition to the best epoch
   early_stop: ${trainer.n_epochs} # epochs for early stopping
   save_dir: "saved_dir"
-  exploration: 16 # count of candidates for best-of-K
+  exploration: 128 # count of candidates for best-of-K
   use_adversarial: False
   std_estimation: 20
   seed: 1
