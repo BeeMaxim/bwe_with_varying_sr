@@ -115,8 +115,8 @@ class HiFiGANLoss(nn.Module):
         feats_gen_loss = self.fm_loss(gt_feats, fake_feats)
         return adv_gen_loss, feats_gen_loss, adv_gen_loss + 2 * feats_gen_loss
 
-    def exploration_reconstruction_loss(self, wav_fake, target_wav):
-        return 45 * self.msstft_loss(wav_fake.squeeze(1), target_wav.squeeze(1))
+    def exploration_reconstruction_loss(self, wav_fake, target_wav, split=1):
+        return 45 * self.msstft_loss(wav_fake.squeeze(1), target_wav.squeeze(1), split=split)
 
     def exploration_discriminator_loss(self, gt_out, fake_out):
         return self.disc_loss(gt_out, fake_out)

@@ -507,7 +507,7 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
 
         x_res = self.get_stft(x_res, sampling_rate=target_sr)
 
-        x_res, _ = self.hifi(x_res.abs())
+        x_res, _, noises = self.hifi(x_res.abs(), **batch)
     
         if self.use_waveunet:
             x_res = self.apply_waveunet_a2a(x_res, padded_reference)
@@ -518,7 +518,7 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
         x_res = self.conv_post(x_res)
         x_res = torch.tanh(x_res)
 
-        return x_res[..., :target_size]
+        return x_res[..., :target_size], noises
 
 
 class StochHiFiGAN(nn.Module):

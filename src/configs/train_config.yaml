@@ -37,7 +37,8 @@ trainer:
   save_period: 5 # checkpoint each save_period epochs in addition to the best epoch
   early_stop: ${trainer.n_epochs} # epochs for early stopping
   save_dir: "saved_dir"
-  exploration: 128 # count of candidates for best-of-K
+  exploration: 4 # count of candidates for best-of-K
+  time_split: 32
   use_adversarial: False
   std_estimation: 20
   seed: 1

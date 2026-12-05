@@ -70,6 +70,7 @@ class BaseTrainer:
         self.exploration = self.config.trainer.exploration
         self.use_adversarial = self.config.trainer.use_adversarial
         self.std_estimation = self.config.trainer.std_estimation
+        self.time_split = self.config.trainer.time_split
 
         self.device = device
         self.skip_oom = skip_oom

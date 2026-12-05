@@ -337,7 +337,7 @@ class ResBlock1(torch.nn.Module):
                 norm(
                     nn.Conv1d(
                         channels,
-                        channels // 2,
+                        channels // 2 - stoch,
                         kernel_size,
                         1,
                         dilation=dilation[0],
@@ -347,7 +347,7 @@ class ResBlock1(torch.nn.Module):
                 norm(
                     nn.Conv1d(
                         channels,
-                        channels // 2,
+                        channels // 2 - stoch,
                         kernel_size,
                         1,
                         dilation=dilation[1],
@@ -357,7 +357,7 @@ class ResBlock1(torch.nn.Module):
                 norm(
                     nn.Conv1d(
                         channels,
-                        channels // 2,
+                        channels // 2 - stoch,
                         kernel_size,
                         1,
                         dilation=dilation[2],
@@ -372,7 +372,7 @@ class ResBlock1(torch.nn.Module):
             [
                 norm(
                     nn.Conv1d(
-                        channels // 2 + stoch,
+                        channels // 2,
                         channels,
                         kernel_size,
                         1,
@@ -382,7 +382,7 @@ class ResBlock1(torch.nn.Module):
                 ),
                 norm(
                     nn.Conv1d(
-                        channels // 2 + stoch,
+                        channels // 2,
                         channels,
                         kernel_size,
                         1,
@@ -392,7 +392,7 @@ class ResBlock1(torch.nn.Module):
                 ),
                 norm(
                     nn.Conv1d(
-                        channels // 2 + stoch,
+                        channels // 2,
                         channels,
                         kernel_size,
                         1,
@@ -410,7 +410,7 @@ class ResBlock1(torch.nn.Module):
                 [
                     TorchActivation1d(
                         activation=SnakeBeta(
-                            channels // 2 + (self.stoch) if _ % 2 == 1 else channels, alpha_logscale=True
+                            channels // 2 if _ % 2 == 1 else channels, alpha_logscale=True
                         )
                     ) if activation == "snake" else nn.LeakyReLU(LRELU_SLOPE)
 
@@ -418,18 +418,24 @@ class ResBlock1(torch.nn.Module):
                 ]
             )
 
-    def forward(self, x):
+    def forward(self, x, noises=None, cur=0):
+        cur_noises = []
         acts1, acts2 = self.activations[::2], self.activations[1::2]
         for c1, c2, a1, a2 in zip(self.convs1, self.convs2, acts1, acts2):
             xt = a1(x)
             xt = c1(xt)
             if self.stoch:
-                noise = torch.randn((xt.shape[0], 1, xt.shape[-1])).to(xt.device)
+                if noises is None:
+                    noise = torch.randn((xt.shape[0], 1, xt.shape[-1])).to(xt.device)
+                    cur_noises.append(noise)
+                else:
+                    noise = noises[cur]
+                    cur += 1
                 xt = torch.cat([xt, noise], dim=1)
             xt = a2(xt)
             xt = c2(xt)
             x = xt + x
-        return x
+        return x, cur_noises, cur
     
 
 class ResBlock2(torch.nn.Module):
@@ -1128,16 +1134,18 @@ class HiFiUpsampling(torch.nn.Module):
         self.is_first_ups = upsample_rates[0] > 1
 
         self.activation_post = TorchActivation1d(
-                           activation=SnakeBeta(
-                                ch, alpha_logscale=True
-                            )
-                        ) if activation == "snake" else nn.LeakyReLU(LRELU_SLOPE)
+            activation=SnakeBeta(
+                ch, alpha_logscale=True
+            )
+        ) if activation == "snake" else nn.LeakyReLU(LRELU_SLOPE)
 
         return ch
 
     def forward(self, x, **batch):
         outs = []
         x = self.conv_pre(x)
+        noises = []
+        cur_index = 0
 
         for i in range(self.num_upsamples):
             # x = F.leaky_relu(x, LRELU_SLOPE)
@@ -1146,10 +1154,12 @@ class HiFiUpsampling(torch.nn.Module):
             
             xs = None
             for j in range(self.num_kernels):
+                res, cur_noises, cur_index = self.resblocks[i * self.num_kernels + j](x, noises=batch["noises"], cur=cur_index)
+                noises.extend(cur_noises)
                 if xs is None:
-                    xs = self.resblocks[i * self.num_kernels + j](x)
+                    xs = res
                 else:
-                    xs = xs + self.resblocks[i * self.num_kernels + j](x)
+                    xs = xs + res
             x = xs / self.num_kernels
     
             if self.num_upsamples - 3 <= i < self.num_upsamples - 1:
@@ -1159,7 +1169,7 @@ class HiFiUpsampling(torch.nn.Module):
                 outs.append(_x)
 
         x = self.activation_post(x)
-        return x, outs
+        return x, outs, noises
 
 
 class SpectralUNet(nn.Module):
