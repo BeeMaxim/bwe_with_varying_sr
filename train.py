@@ -62,7 +62,7 @@ def main(config):
                 instantiate(metric_config)
             )
 
-    trainable_params_gen = filter(lambda p: p.requires_grad, model.parameters())
+    trainable_params_gen = filter(lambda p: p.requires_grad, model.generator.parameters())
     trainable_params_disc = []
     for _, disc in model.discriminators.items():
         trainable_params_disc += list(filter(lambda p: p.requires_grad, disc.parameters()))

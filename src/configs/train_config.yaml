@@ -26,7 +26,7 @@ loss_function:
   loss_type: msstft # or melspec
   spectral_complex_loss: False # only for msstft
 trainer:
-  log_step: 25
+  log_step: 100
   n_epochs: 100
   epoch_len: 500
   device_tensors: ["wav_lr", "wav_hr", "reference_wav", "melspec_lr", "melspec_hr"] # which tensors should be on device (ex. GPU)

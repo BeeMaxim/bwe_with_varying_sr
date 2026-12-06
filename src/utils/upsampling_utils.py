@@ -327,7 +327,7 @@ class ResBlock1(torch.nn.Module):
         dilation=(1, 3, 5),
         norm_type: Literal["weight", "spectral"] = "weight",
         activation: Literal["leaky_relu", "snake"] = "leaky_relu",
-        stoch=False
+        stoch=0,
     ):
         norm = dict(weight=weight_norm, spectral=spectral_norm)[norm_type]
         super(ResBlock1, self).__init__()
@@ -426,7 +426,7 @@ class ResBlock1(torch.nn.Module):
             xt = c1(xt)
             if self.stoch:
                 if noises is None:
-                    noise = torch.randn((xt.shape[0], 1, xt.shape[-1])).to(xt.device)
+                    noise = torch.randn((xt.shape[0], self.stoch, xt.shape[-1])).to(xt.device)
                     cur_noises.append(noise)
                 else:
                     noise = noises[cur]
@@ -1039,7 +1039,8 @@ class HiFiUpsampling(torch.nn.Module):
             input_channels=513,
             norm_type: Literal["weight", "spectral"] = "weight",
             activation: Literal["leaky_relu", "snake"] = "leaky_relu",
-            stoch=False
+            stoch=0,
+            stoch_block=0
     ):
         super().__init__()
         self.norm = dict(weight=weight_norm, spectral=spectral_norm)[norm_type]
@@ -1064,7 +1065,8 @@ class HiFiUpsampling(torch.nn.Module):
             resblock_kernel_sizes,
             resblock_dilation_sizes,
             activation,
-            stoch=stoch
+            stoch=stoch,
+            stoch_block=stoch_block
         )
 
     def make_conv_pre(self, input_channels, upsample_initial_channel, kernel_size):
@@ -1085,7 +1087,8 @@ class HiFiUpsampling(torch.nn.Module):
         resblock_kernel_sizes,
         resblock_dilation_sizes,
         activation,
-        stoch=False
+        stoch=0,
+        stoch_block=0
     ):
         resblock = (
             ResBlock1 if resblock == "1" else ResBlock2
@@ -1118,7 +1121,7 @@ class HiFiUpsampling(torch.nn.Module):
                 zip(resblock_kernel_sizes, resblock_dilation_sizes)
             ):
                 self.resblocks.append(
-                    resblock(ch, k, d, norm_type=self.norm_type, activation=activation, stoch=stoch and (i == 0))
+                    resblock(ch, k, d, norm_type=self.norm_type, activation=activation, stoch=stoch * (i == stoch_block))
                 )
 
             if 1 <= i < 3:
@@ -1146,7 +1149,6 @@ class HiFiUpsampling(torch.nn.Module):
         x = self.conv_pre(x)
         noises = []
         cur_index = 0
-
         for i in range(self.num_upsamples):
             # x = F.leaky_relu(x, LRELU_SLOPE)
             if i > 0 or self.is_first_ups:

@@ -129,7 +129,10 @@ class StochHiFiPlusGenerator(torch.nn.Module):
         norm_type: Literal["weight", "spectral"] = "weight",
         use_skip_connect=True,
 
-        activation: Literal["leaky_relu", "snake"] = "leaky_relu"
+        activation: Literal["leaky_relu", "snake"] = "leaky_relu",
+
+        stoch=1,
+        stoch_block=0,
     ):
         super().__init__()
         self.norm = dict(weight=weight_norm, spectral=spectral_norm)[norm_type]
@@ -157,7 +160,8 @@ class StochHiFiPlusGenerator(torch.nn.Module):
             conv_pre_kernel_size=hifi_conv_pre_kernel_size,
             norm_type=norm_type,
             activation=activation,
-            stoch=True
+            stoch=stoch,
+            stoch_block=stoch_block
         )
 
         ch = self.hifi.out_channels
@@ -316,6 +320,9 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
         waveunet_input: Literal["waveform", "hifi", "both"] = "both",
 
         activation: Literal["leaky_relu", "snake"] = "leaky_relu",
+
+        stoch=0,
+        stoch_block=0,
    
         n_fft=1024,
         hop_size=256,
@@ -357,7 +364,10 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
             norm_type=norm_type,
             use_skip_connect=use_skip_connect,
 
-            activation=activation
+            activation=activation,
+
+            stoch=stoch,
+            stoch_block=stoch_block
         )
 
         self.waveunet_input = waveunet_input
