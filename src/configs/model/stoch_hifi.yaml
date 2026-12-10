@@ -24,7 +24,7 @@ generator_config:
   waveunet_block_widths: [10, 20, 40, 80]
   waveunet_block_depth: 4
 
-  use_spectralmasknet: False
+  use_spectralmasknet: True
 
   norm_type: "weight"
   use_skip_connect: True
@@ -32,8 +32,8 @@ generator_config:
 
   activation: "snake"
 
-  stoch: 2
-  stoch_block: 1
+  stoch: 0
+  stoch_block: 0
 
   n_fft: 256
   hop_size: 64

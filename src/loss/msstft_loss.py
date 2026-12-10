@@ -52,7 +52,7 @@ class SpectralComplexLoss(torch.nn.Module):
         """Initilize spectral convergence loss module."""
         super(SpectralComplexLoss, self).__init__()
 
-    def forward(self, x_real, y_real, x_imag, y_imag, reduction="mean", split=1):
+    def forward(self, x_real, y_real, x_imag, y_imag, reduction="mean", split=1, freq_low=0, freq_high=1):
         """Calculate forward propagation.
         Args:
             x_mag (Tensor): Magnitude spectrogram of predicted signal (B, #frames, #freq_bins).
@@ -62,7 +62,9 @@ class SpectralComplexLoss(torch.nn.Module):
         """
         if reduction == "none" or split > 1:
             loss = F.mse_loss(torch.stack([x_real, x_imag], dim=-1), torch.stack([y_real, y_imag], dim=-1), reduction="none")
-            loss = loss.mean(dim=-1).mean(dim=1)
+            low = int(loss.size(1) * freq_low)
+            high = int(loss.size(1) * freq_high)
+            loss = loss[:, low : high, ...].mean(dim=-1).mean(dim=1)
             if split > 1:
                 chunks = torch.tensor_split(loss, split, dim=-1)
                 return torch.stack([chunk.mean(-1) for chunk in chunks]).transpose(0, 1)
@@ -77,7 +79,7 @@ class LogSTFTMagnitudeLoss(torch.nn.Module):
         """Initilize los STFT magnitude loss module."""
         super(LogSTFTMagnitudeLoss, self).__init__()
 
-    def forward(self, x_mag, y_mag, reduction="mean", split=1):
+    def forward(self, x_mag, y_mag, reduction="mean", split=1, freq_low=0, freq_high=1):
         """Calculate forward propagation.
         Args:
             x_mag (Tensor): Magnitude spectrogram of predicted signal (B, #frames, #freq_bins).
@@ -87,7 +89,9 @@ class LogSTFTMagnitudeLoss(torch.nn.Module):
         """
         if reduction == "none" or split > 1:
             loss = F.l1_loss(torch.log(y_mag), torch.log(x_mag), reduction="none")
-            loss = loss.mean(dim=-1)
+            low = int(loss.size(2) * freq_low)
+            high = int(loss.size(2) * freq_high)
+            loss = loss[..., low : high].mean(dim=-1)
             if split > 1:
                 chunks = torch.tensor_split(loss, split, dim=-1)
                 return torch.stack([chunk.mean(-1) for chunk in chunks]).transpose(0, 1)
@@ -109,7 +113,7 @@ class STFTLoss(torch.nn.Module):
         self.log_stft_magnitude_loss = LogSTFTMagnitudeLoss()
         self.spectral_complex_loss = SpectralComplexLoss()
 
-    def forward(self, x, y, reduction="mean", split=1):
+    def forward(self, x, y, reduction="mean", split=1, freq_low=0, freq_high=1):
         """Calculate forward propagation.
         Args:
             x (Tensor): Predicted signal (B, T).
@@ -120,8 +124,8 @@ class STFTLoss(torch.nn.Module):
         """
         x_mag, x_real, x_imag = stft(x, self.fft_size, self.shift_size, self.win_length, self.window)
         y_mag, y_real, y_imag = stft(y, self.fft_size, self.shift_size, self.win_length, self.window)
-        sc_loss = self.spectral_complex_loss(x_real, y_real, x_imag, y_imag, reduction=reduction, split=split)
-        mag_loss = self.log_stft_magnitude_loss(x_mag, y_mag, reduction=reduction, split=split)
+        sc_loss = self.spectral_complex_loss(x_real, y_real, x_imag, y_imag, reduction=reduction, split=split, freq_low=freq_low, freq_high=freq_high)
+        mag_loss = self.log_stft_magnitude_loss(x_mag, y_mag, reduction=reduction, split=split, freq_low=freq_low, freq_high=freq_high)
 
         return sc_loss, mag_loss
 
@@ -151,7 +155,7 @@ class MultiResolutionSTFTLoss(torch.nn.Module):
         self.factor_mag = factor_mag
         self.spectral_complex_loss = spectral_complex_loss
 
-    def forward(self, x, y, reduction="mean", split=1):
+    def forward(self, x, y, reduction="mean", split=1, freq_low=0, freq_high=1):
         """Calculate forward propagation.
         Args:
             x (Tensor): Predicted signal (B, T).
@@ -163,7 +167,7 @@ class MultiResolutionSTFTLoss(torch.nn.Module):
         sc_loss = 0.0
         mag_loss = 0.0
         for f in self.stft_losses:
-            sc_l, mag_l = f(x, y, reduction=reduction, split=split)
+            sc_l, mag_l = f(x, y, reduction=reduction, split=split, freq_low=freq_low, freq_high=freq_high)
             sc_loss += sc_l
             mag_loss += mag_l
         sc_loss /= len(self.stft_losses)

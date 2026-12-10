@@ -54,7 +54,7 @@ class Trainer(BaseTrainer):
         for disc_name in self.model.discriminators.keys():    
             batch[f"{disc_name}_feats_loss"] = 0
             batch[f"{disc_name}_gen_adv_loss"] = 0
-        import time
+
         for iter in range(K): # exploration
             batch["noises"] = None
             if not self.use_adversarial:
@@ -81,12 +81,15 @@ class Trainer(BaseTrainer):
                 if self.is_train:
                     total_gan_loss.backward()
 
+            freq_low = initial_sr / target_sr
+            freq_high = 0.5
+
             if iter == 0:
                 opt_noises = cur_noises
-                best_rec_loss = self.criterion.exploration_reconstruction_loss(wav_fake.detach(), target_wav, split=self.time_split)
+                best_rec_loss = self.criterion.exploration_reconstruction_loss(wav_fake.detach(), target_wav, split=self.time_split, freq_low=freq_low, freq_high=freq_high)
                 mean_rec_loss += best_rec_loss.mean().detach().item()
             else:
-                cur_rec_loss = self.criterion.exploration_reconstruction_loss(wav_fake.detach(), target_wav, split=self.time_split)
+                cur_rec_loss = self.criterion.exploration_reconstruction_loss(wav_fake.detach(), target_wav, split=self.time_split, freq_low=freq_low, freq_high=freq_high)
                 mean_rec_loss += cur_rec_loss.mean().detach().item()
 
                 opt_mask = cur_rec_loss < best_rec_loss
