@@ -133,6 +133,8 @@ class StochHiFiPlusGenerator(torch.nn.Module):
 
         stoch=1,
         stoch_block=0,
+
+        freq_split=1
     ):
         super().__init__()
         self.norm = dict(weight=weight_norm, spectral=spectral_norm)[norm_type]
@@ -199,6 +201,13 @@ class StochHiFiPlusGenerator(torch.nn.Module):
 
         self.conv_post = None
         self.make_conv_post(ch)
+
+        self.nuwave_noise = nn.ModuleList()
+        self.scales = nn.ParameterList()
+        self.freq_split = freq_split
+        for _ in range(freq_split):
+            self.nuwave_noise.append(upsampling_utils.NUWaveBlock(residual_channels, bsft_channels))
+            self.scales.append(nn.Parameter(torch.tensor(0.1)))
 
     def make_waveunet_skip_connect(self, ch):
         self.waveunet_skip_connect = self.norm(nn.Conv1d(ch, ch, 1, 1))
@@ -323,6 +332,7 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
 
         stoch=0,
         stoch_block=0,
+        freq_split=1,
    
         n_fft=1024,
         hop_size=256,
@@ -367,7 +377,8 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
             activation=activation,
 
             stoch=stoch,
-            stoch_block=stoch_block
+            stoch_block=stoch_block,
+            freq_split=freq_split
         )
 
         self.waveunet_input = waveunet_input
@@ -515,9 +526,42 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
             band8_16 = band8_16.repeat(batch_size, 2, 1).to(upsampled_x.device)
             x_res = self.nw_stack2(upsampled_x, padded_reference, band8_16)
 
+        Fr = batch["nuwave_count"] if "nuwave_count" in batch else self.split_freq
+        noises = batch["noises"] if "noises" in batch else []
+        edge = initial_sr / target_sr
+
+        def band_noise(audio, sr, low, high):
+            n = audio.shape[-1]
+            noise = torch.randn_like(audio)
+            spectrum = torch.fft.rfft(noise, dim=-1)
+            freqs = torch.fft.rfftfreq(n, 1 / sr, device=audio.device)
+            mask = (freqs >= low) & (freqs <= high)
+
+            noise = torch.fft.irfft(spectrum * mask, n=n, dim=-1)
+
+            noise = noise / noise.std(dim=-1, keepdim=True).clamp_min(1e-8)
+            return noise
+
+        for i in range(Fr):
+            if len(noises) > i:
+                noise = noises[i]
+            else:
+                noise = band_noise(x_res, target_sr, edge + (1 - edge) * i / Fr, edge + (1 - edge) * (i + 1) / Fr) * self.scales[i]
+                # noise = torch.randn_like(x_res).to(x_res.device) * self.scales[i]
+            x_ref = x_res.clone()
+            x_res += noise
+
+            fft_size = 1024 // 2 + 1
+            band = torch.zeros(fft_size, dtype=torch.float)
+            effect = edge + (1 - edge) * i / Fr
+            band[:int(effect * fft_size)] = 1
+            band = band.unsqueeze(0).unsqueeze(0) 
+            band = band.repeat(batch_size, 2, 1).to(x_res.device)
+            x_res -= self.nuwave_noise[i](x_res, x_ref, band)
+
         x_res = self.get_stft(x_res, sampling_rate=target_sr)
 
-        x_res, _, noises = self.hifi(x_res.abs(), **batch)
+        x_res, _, _ = self.hifi(x_res.abs(), **batch)
     
         if self.use_waveunet:
             x_res = self.apply_waveunet_a2a(x_res, padded_reference)
@@ -528,7 +572,7 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
         x_res = self.conv_post(x_res)
         x_res = torch.tanh(x_res)
 
-        return x_res[..., :target_size], noises
+        return x_res[..., :target_size], [noise]
 
 
 class StochHiFiGAN(nn.Module):

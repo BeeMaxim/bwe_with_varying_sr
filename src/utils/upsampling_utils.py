@@ -1021,8 +1021,11 @@ class NUWaveStack(nn.Module):
         self.nwblocks = nn.ModuleList([NUWaveBlock(residual_channels, bsft_channels) for _ in range(n_blocks)])
 
 
-    def forward(self, initial_x, reference_x, band):      
-        out = self.nwblocks[0](initial_x, reference_x, band)
+    def forward(self, initial_x, reference_x, band):
+        if len(self.nwblocks):      
+            out = self.nwblocks[0](initial_x, reference_x, band)
+        else:
+            out = initial_x
         for i in range(1, len(self.nwblocks)):
             out = self.nwblocks[i](out, reference_x, band)
         return out
@@ -1052,7 +1055,7 @@ class HiFiUpsampling(torch.nn.Module):
         self.num_upsamples = len(self.upsample_rates)
         
         self.make_conv_pre(
-            input_channels + 4,
+            input_channels,
             upsample_initial_channel,
             conv_pre_kernel_size
         )
@@ -1122,7 +1125,7 @@ class HiFiUpsampling(torch.nn.Module):
                 zip(resblock_kernel_sizes, resblock_dilation_sizes)
             ):
                 self.resblocks.append(
-                    resblock(ch, k, d, norm_type=self.norm_type, activation=activation, stoch=stoch * (i == stoch_block))
+                    resblock(ch, k, d, norm_type=self.norm_type, activation=activation, stoch=0)
                 )
 
             if 1 <= i < 3:
@@ -1147,16 +1150,8 @@ class HiFiUpsampling(torch.nn.Module):
 
     def forward(self, x, **batch):
         outs = []
-        cur_noises = []
-        if batch["noises"] is None:
-            noise = torch.randn((x.shape[0], 4, x.shape[-1])).to(x.device)
-            cur_noises.append(noise)
-        else:
-            noise = batch["noises"][0]
-  
-        x = torch.cat([x, noise], dim=1)
+
         x = self.conv_pre(x)
-        noises = []
         cur_index = 0
         for i in range(self.num_upsamples):
             # x = F.leaky_relu(x, LRELU_SLOPE)
@@ -1165,7 +1160,7 @@ class HiFiUpsampling(torch.nn.Module):
             
             xs = None
             for j in range(self.num_kernels):
-                res, noises, cur_index = self.resblocks[i * self.num_kernels + j](x, noises=batch["noises"], cur=cur_index)
+                res, _, cur_index = self.resblocks[i * self.num_kernels + j](x)
                 # noises.extend(cur_noises)
                 if xs is None:
                     xs = res
@@ -1180,7 +1175,7 @@ class HiFiUpsampling(torch.nn.Module):
                 outs.append(_x)
 
         x = self.activation_post(x)
-        return x, outs, cur_noises
+        return x, outs, None
 
 
 class SpectralUNet(nn.Module):

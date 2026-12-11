@@ -46,6 +46,7 @@ class Trainer(BaseTrainer):
             self.gen_optimizer.zero_grad()  
 
         K = self.exploration
+        Fr = self.model.generator.freq_split
         generator_loss = 0
         best_rec_loss = None
         opt_noises = None
@@ -55,64 +56,73 @@ class Trainer(BaseTrainer):
             batch[f"{disc_name}_feats_loss"] = 0
             batch[f"{disc_name}_gen_adv_loss"] = 0
 
-        for iter in range(K): # exploration
-            batch["noises"] = None
-            if not self.use_adversarial:
-                with torch.no_grad():
-                    wav_fake, cur_noises = self.model.generator(initial_wav, initial_sr, target_sr, **batch)
-            else:
-                wav_fake, cur_noises = self.model.generator(initial_wav, initial_sr, target_sr, **batch)
+        batch["noises"] = []
 
-            if target_wav.shape != wav_fake.shape:
-                wav_fake = torch.stack([F.pad(wav, (0, target_wav.shape[2] - wav_fake.shape[2]), value=0) for wav in wav_fake])
-                  
-            total_gan_loss = 0
-
-            if self.use_adversarial: # generator adversarial backwards
-                for disc_name, disc in self.model.discriminators.items():
-                    _, gt_feats, fake_out, fake_feats = disc(target_wav, wav_fake, **batch)
-                    adv_loss, feats_loss, gan_loss = self.criterion.exploration_adversarial_loss(gt_feats, fake_out, fake_feats)
-                    total_gan_loss += gan_loss / K
-
-                    batch[f"{disc_name}_feats_loss"] += feats_loss.detach().item() / K
-                    batch[f"{disc_name}_gen_adv_loss"] += adv_loss.detach().item() / K
-                    generator_loss += gan_loss.detach().item() / K
-
-                if self.is_train:
-                    total_gan_loss.backward()
-
-            freq_low = initial_sr / target_sr
-            freq_high = 0.5
-
-            if iter == 0:
-                opt_noises = cur_noises
-                best_rec_loss = self.criterion.exploration_reconstruction_loss(wav_fake.detach(), target_wav, split=self.time_split, freq_low=freq_low, freq_high=freq_high)
-                mean_rec_loss += best_rec_loss.mean().detach().item()
-            else:
-                cur_rec_loss = self.criterion.exploration_reconstruction_loss(wav_fake.detach(), target_wav, split=self.time_split, freq_low=freq_low, freq_high=freq_high)
-                mean_rec_loss += cur_rec_loss.mean().detach().item()
-
-                opt_mask = cur_rec_loss < best_rec_loss
-                best_rec_loss[opt_mask] = cur_rec_loss[opt_mask]
-
-                if self.time_split > 1:
-                    T = opt_noises[0].shape[-1]
-                    q, r = divmod(T, self.time_split)
-                    chunk_sizes = torch.tensor([q + (j < r) for j in range(self.time_split)], device=opt_mask.device)
-
-                    mask_t = torch.repeat_interleave(opt_mask, chunk_sizes, dim=1, output_size=T)
-
-                    for i, (old_noise, cur_noise) in enumerate(zip(opt_noises, cur_noises)):
-                        mask = mask_t.reshape(mask_t.shape[0], *([1] * (old_noise.ndim - 2)), T)
-                        opt_noises[i] = torch.where(mask, cur_noise, old_noise)
-
+        for band in range(Fr):
+            batch["nuwave_count"] = band + 1
+            for iter in range(K): # exploration
+                if not self.use_adversarial:
+                    with torch.no_grad():
+                        wav_fake, cur_noises = self.model.generator(initial_wav, initial_sr, target_sr, **batch)
                 else:
-                    for i in range(len(opt_noises)):
-                        opt_noises[i][opt_mask] = cur_noises[i][opt_mask]          
+                    wav_fake, cur_noises = self.model.generator(initial_wav, initial_sr, target_sr, **batch)
 
-            candidates.append(wav_fake.detach())
+                if target_wav.shape != wav_fake.shape:
+                    wav_fake = torch.stack([F.pad(wav, (0, target_wav.shape[2] - wav_fake.shape[2]), value=0) for wav in wav_fake])
+                    
+                total_gan_loss = 0
 
-        batch["noises"] = opt_noises
+                if self.use_adversarial: # generator adversarial backwards
+                    for disc_name, disc in self.model.discriminators.items():
+                        _, gt_feats, fake_out, fake_feats = disc(target_wav, wav_fake, **batch)
+                        adv_loss, feats_loss, gan_loss = self.criterion.exploration_adversarial_loss(gt_feats, fake_out, fake_feats)
+                        total_gan_loss += gan_loss / K
+
+                        batch[f"{disc_name}_feats_loss"] += feats_loss.detach().item() / K
+                        batch[f"{disc_name}_gen_adv_loss"] += adv_loss.detach().item() / K
+                        generator_loss += gan_loss.detach().item() / K
+
+                    if self.is_train:
+                        total_gan_loss.backward()
+
+                edge = initial_sr / target_sr
+                freq_low = edge #+ (1 - edge) * band / F
+                freq_high = edge + (1 - edge) * (band + 1) / Fr
+
+                if iter == 0:
+                    opt_noises = cur_noises
+                    best_rec_loss = self.criterion.exploration_reconstruction_loss(wav_fake.detach(), target_wav, split=self.time_split, freq_low=freq_low, freq_high=freq_high)
+                    if band == Fr - 1:
+                        mean_rec_loss += best_rec_loss.mean().detach().item()
+                else:
+                    cur_rec_loss = self.criterion.exploration_reconstruction_loss(wav_fake.detach(), target_wav, split=self.time_split, freq_low=freq_low, freq_high=freq_high)
+                    if band == Fr - 1:
+                        mean_rec_loss += cur_rec_loss.mean().detach().item()
+
+                    opt_mask = cur_rec_loss < best_rec_loss
+                    best_rec_loss[opt_mask] = cur_rec_loss[opt_mask]
+
+                    if self.time_split > 1:
+                        T = opt_noises[0].shape[-1]
+                        q, r = divmod(T, self.time_split)
+                        chunk_sizes = torch.tensor([q + (j < r) for j in range(self.time_split)], device=opt_mask.device)
+
+                        mask_t = torch.repeat_interleave(opt_mask, chunk_sizes, dim=1, output_size=T)
+
+                        for i, (old_noise, cur_noise) in enumerate(zip(opt_noises, cur_noises)):
+                            mask = mask_t.reshape(mask_t.shape[0], *([1] * (old_noise.ndim - 2)), T)
+                            opt_noises[i] = torch.where(mask, cur_noise, old_noise)
+
+                    else:
+                        for i in range(len(opt_noises)):
+                            opt_noises[i][opt_mask] = cur_noises[i][opt_mask]
+
+                batch["noises"].extend(opt_noises)   
+
+                if band == Fr - 1:
+                    candidates.append(wav_fake.detach())
+
+        # batch["noises"] = opt_noises
         wav_fake, _ = self.model.generator(initial_wav, initial_sr, target_sr, **batch)
         if target_wav.shape != wav_fake.shape:
             wav_fake = torch.stack([F.pad(wav, (0, target_wav.shape[2] - wav_fake.shape[2]), value=0) for wav in wav_fake])
@@ -154,7 +164,7 @@ class Trainer(BaseTrainer):
         batch["spec_gt"] = self.create_spec(target_wav.squeeze(1))
         batch["spec_fake"] = self.create_spec(candidates[0].squeeze(1))
         batch["generated_wav"] = candidates[0]
-        batch["noises"] = None
+        batch["noises"] = []
 
         if not self.is_train:
             S = self.std_estimation

@@ -12,8 +12,8 @@ generator_config:
 
   residual_channels: 64
   bsft_channels: 64
-  nwstack1_blocks: 1
-  nwstack2_blocks: 1
+  nwstack1_blocks: 0
+  nwstack2_blocks: 0
 
   use_spectralunet: False
   spectralunet_block_widths: [8, 16, 24, 32, 64]
@@ -34,6 +34,7 @@ generator_config:
 
   stoch: 0
   stoch_block: 0
+  freq_split: 2
 
   n_fft: 256
   hop_size: 64
