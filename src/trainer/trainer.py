@@ -60,6 +60,7 @@ class Trainer(BaseTrainer):
 
         for band in range(Fr):
             batch["nuwave_count"] = band + 1
+            opt_noises = None
             for iter in range(K): # exploration
                 if not self.use_adversarial:
                     with torch.no_grad():
@@ -117,10 +118,10 @@ class Trainer(BaseTrainer):
                         for i in range(len(opt_noises)):
                             opt_noises[i][opt_mask] = cur_noises[i][opt_mask]
 
-                batch["noises"].extend(opt_noises)   
-
                 if band == Fr - 1:
                     candidates.append(wav_fake.detach())
+
+            batch["noises"].extend(opt_noises)   
 
         # batch["noises"] = opt_noises
         wav_fake, _ = self.model.generator(initial_wav, initial_sr, target_sr, **batch)

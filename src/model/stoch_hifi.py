@@ -526,7 +526,7 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
             band8_16 = band8_16.repeat(batch_size, 2, 1).to(upsampled_x.device)
             x_res = self.nw_stack2(upsampled_x, padded_reference, band8_16)
 
-        Fr = batch["nuwave_count"] if "nuwave_count" in batch else self.split_freq
+        Fr = batch["nuwave_count"] if "nuwave_count" in batch else self.freq_split
         noises = batch["noises"] if "noises" in batch else []
         edge = initial_sr / target_sr
 
@@ -534,7 +534,7 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
             n = audio.shape[-1]
             noise = torch.randn_like(audio)
             spectrum = torch.fft.rfft(noise, dim=-1)
-            freqs = torch.fft.rfftfreq(n, 1 / sr, device=audio.device)
+            freqs = torch.fft.rfftfreq(n, 1 / sr, device=audio.device) / (sr / 2)
             mask = (freqs >= low) & (freqs <= high)
 
             noise = torch.fft.irfft(spectrum * mask, n=n, dim=-1)
@@ -544,20 +544,22 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
 
         for i in range(Fr):
             if len(noises) > i:
-                noise = noises[i]
+                raw_noise = noises[i]
             else:
-                noise = band_noise(x_res, target_sr, edge + (1 - edge) * i / Fr, edge + (1 - edge) * (i + 1) / Fr) * self.scales[i]
+                raw_noise = band_noise(x_res, target_sr, edge + (1 - edge) * i / self.freq_split, edge + (1 - edge) * (i + 1) / self.freq_split)
                 # noise = torch.randn_like(x_res).to(x_res.device) * self.scales[i]
+            noise = raw_noise * self.scales[i]
             x_ref = x_res.clone()
             x_res += noise
 
             fft_size = 1024 // 2 + 1
             band = torch.zeros(fft_size, dtype=torch.float)
-            effect = edge + (1 - edge) * i / Fr
+            effect = edge + (1 - edge) * i / self.freq_split
             band[:int(effect * fft_size)] = 1
             band = band.unsqueeze(0).unsqueeze(0) 
             band = band.repeat(batch_size, 2, 1).to(x_res.device)
-            x_res -= self.nuwave_noise[i](x_res, x_ref, band)
+            skip = self.nuwave_noise[i](x_res, x_ref, band)
+            x_res = x_res - skip
 
         x_res = self.get_stft(x_res, sampling_rate=target_sr)
 
@@ -572,7 +574,7 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
         x_res = self.conv_post(x_res)
         x_res = torch.tanh(x_res)
 
-        return x_res[..., :target_size], [noise]
+        return x_res[..., :target_size], [raw_noise]
 
 
 class StochHiFiGAN(nn.Module):
