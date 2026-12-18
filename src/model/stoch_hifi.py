@@ -202,11 +202,13 @@ class StochHiFiPlusGenerator(torch.nn.Module):
         self.conv_post = None
         self.make_conv_post(ch)
 
-        self.nuwave_noise = nn.ModuleList()
+        # self.nuwave_noise = nn.ModuleList()
+        self.convnext_noise = nn.ModuleList()
         self.scales = nn.ParameterList()
         self.freq_split = freq_split
         for _ in range(freq_split):
-            self.nuwave_noise.append(upsampling_utils.NUWaveBlock(residual_channels, bsft_channels))
+            # self.convnext_noise.append(upsampling_utils.NUWaveBlock(residual_channels, bsft_channels))
+            self.convnext_noise.append(ConvNeXtBlock(129, 129, 1))
             self.scales.append(nn.Parameter(torch.tensor(0.1)))
 
     def make_waveunet_skip_connect(self, ch):
@@ -290,6 +292,46 @@ class LN(nn.Module):
 
     def forward(self, x):
         return self.norm(x.transpose(1, 2)).transpose(1, 2)
+
+
+class ConvNeXtBlock(nn.Module):
+
+    def __init__(
+        self,
+        dim: int,
+        intermediate_dim: int,
+        layer_scale_init_value: float,
+    ):
+        super().__init__()
+        self.dwconv = nn.Conv1d(
+            dim, dim, kernel_size=7, padding=3, groups=dim
+        )  # depthwise conv
+        self.norm = nn.LayerNorm(dim)
+        self.pwconv1 = nn.Linear(
+            dim, intermediate_dim
+        )  # pointwise/1x1 convs, implemented with linear layers
+        self.act = nn.GELU()
+        self.pwconv2 = nn.Linear(intermediate_dim, dim)
+        self.gamma = (
+            nn.Parameter(layer_scale_init_value * torch.ones(dim), requires_grad=True)
+            if layer_scale_init_value > 0
+            else None
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        residual = x
+        x = self.dwconv(x)
+        x = x.transpose(1, 2)  # (B, C, T) -> (B, T, C)
+        x = self.norm(x)
+        x = self.pwconv1(x)
+        x = self.act(x)
+        x = self.pwconv2(x)
+        if self.gamma is not None:
+            x = self.gamma * x
+        x = x.transpose(1, 2)  # (B, T, C) -> (B, C, T)
+
+        x = residual + x
+        return x
     
 
 class StochHiFiGenerator(StochHiFiPlusGenerator):
@@ -541,7 +583,7 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
 
             noise = noise / noise.std(dim=-1, keepdim=True).clamp_min(1e-8)
             return noise
-
+        '''
         for i in range(Fr):
             if len(noises) > i:
                 raw_noise = noises[i]
@@ -559,11 +601,22 @@ class StochHiFiGenerator(StochHiFiPlusGenerator):
             band = band.unsqueeze(0).unsqueeze(0) 
             band = band.repeat(batch_size, 2, 1).to(x_res.device)
             skip = self.nuwave_noise[i](x_res, x_ref, band)
-            x_res = x_res - skip
+            x_res = x_res - skip'''
 
-        x_res = self.get_stft(x_res, sampling_rate=target_sr)
 
-        x_res, _, _ = self.hifi(x_res.abs(), **batch)
+        x_res = self.get_stft(x_res, sampling_rate=target_sr).abs()
+
+        for i in range(Fr):
+            if len(noises) > i:
+                raw_noise = noises[i]
+            else:
+                raw_noise = torch.randn_like(x_res).to(x_res.device)
+            noise = raw_noise * self.scales[i]
+            x_res += noise
+
+            x_res = self.convnext_noise[i](x_res)
+
+        x_res, _, _ = self.hifi(x_res, **batch)
     
         if self.use_waveunet:
             x_res = self.apply_waveunet_a2a(x_res, padded_reference)

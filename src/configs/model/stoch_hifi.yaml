@@ -34,7 +34,7 @@ generator_config:
 
   stoch: 0
   stoch_block: 0
-  freq_split: 2
+  freq_split: 1
 
   n_fft: 256
   hop_size: 64

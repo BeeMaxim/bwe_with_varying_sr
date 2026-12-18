@@ -40,6 +40,7 @@ trainer:
   exploration: 4 # count of candidates for best-of-K
   time_split: 32
   use_adversarial: False
+  use_mmok: True
   std_estimation: 20
   seed: 1
   max_grad_norm: null
